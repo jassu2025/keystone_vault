@@ -1,0 +1,185 @@
+import { jest } from '@jest/globals';
+import request from 'supertest';
+import mongoose from 'mongoose';
+import bcrypt from 'bcrypt';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+
+process.env.JWT_SECRET = 'test-secret-key-for-keystone-vault-unit-tests';
+process.env.MONGODB_URI = 'mongodb://localhost:27017/keystone_vault_test_placeholder';
+process.env.NODE_ENV = 'test';
+
+const { default: app } = await import('../src/app.js');
+const { User } = await import('../src/models/User.js');
+const { Document } = await import('../src/models/Document.js');
+const { Share } = await import('../src/models/Share.js');
+const { AuditLog } = await import('../src/models/AuditLog.js');
+
+jest.setTimeout(30000);
+
+let mongoServer;
+
+beforeAll(async () => {
+  mongoServer = await MongoMemoryServer.create();
+  await mongoose.connect(mongoServer.getUri());
+});
+
+afterAll(async () => {
+  await mongoose.disconnect();
+  if (mongoServer) {
+    await mongoServer.stop();
+  }
+});
+
+beforeEach(async () => {
+  await Promise.all([
+    User.deleteMany({}),
+    Document.deleteMany({}),
+    Share.deleteMany({}),
+    AuditLog.collection.deleteMany({}),
+  ]);
+});
+
+async function createAgentUser({ name, email, password = 'StrongPassword123!', role = 'user' }) {
+  const passwordHash = await bcrypt.hash(password, 10);
+  const user = await User.create({ name, email, passwordHash, role });
+  const agent = request.agent(app);
+  await agent
+    .post('/api/auth/login')
+    .set('X-Requested-With', 'XMLHttpRequest')
+    .send({ email, password });
+  return { agent, user };
+}
+
+describe('Keystone Vault Security & Access Control', () => {
+  test('User B cannot see User A documents; malformed IDs also return 404; gridFsId is never exposed', async () => {
+    const { agent: alice } = await createAgentUser({ name: 'Alice', email: 'alice@test.com' });
+    const { agent: bob } = await createAgentUser({ name: 'Bob', email: 'bob@test.com' });
+
+    const uploadRes = await alice
+      .post('/api/documents')
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .field('title', 'Secret Plan')
+      .attach('file', Buffer.from('top secret'), { filename: 'secret.txt', contentType: 'text/plain' });
+
+    expect(uploadRes.status).toBe(201);
+    expect(uploadRes.body.document.gridFsId).toBeUndefined();
+    const docId = uploadRes.body.document.id;
+
+    expect((await bob.get(`/api/documents/${docId}`)).status).toBe(404);
+    expect((await bob.get(`/api/documents/${docId}/view`)).status).toBe(404);
+    expect((await bob.get(`/api/documents/${docId}/download`)).status).toBe(404);
+    expect((await bob.get('/api/documents/not-a-valid-id')).status).toBe(404);
+  });
+
+  test('View user can view with security headers but cannot download; revoke kills URL immediately', async () => {
+    const { agent: alice } = await createAgentUser({ name: 'Alice', email: 'alice@test.com' });
+    const { agent: bob, user: bobUser } = await createAgentUser({ name: 'Bob', email: 'bob@test.com' });
+
+    const uploadRes = await alice
+      .post('/api/documents')
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .field('title', 'Report')
+      .attach('file', Buffer.from('hello vault'), { filename: 'report.txt', contentType: 'text/plain' });
+
+    const docId = uploadRes.body.document.id;
+
+    const shareRes = await alice
+      .post(`/api/documents/${docId}/share`)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .send({ email: 'bob@test.com', permission: 'view' });
+    expect(shareRes.status).toBe(200);
+
+    const viewRes = await bob.get(`/api/documents/${docId}/view`);
+    expect(viewRes.status).toBe(200);
+    expect(viewRes.headers['x-content-type-options']).toBe('nosniff');
+    expect(viewRes.headers['content-security-policy']).toContain('sandbox');
+    expect(viewRes.headers['content-disposition']).toContain('inline');
+
+    const dlRes = await bob.get(`/api/documents/${docId}/download`);
+    expect(dlRes.status).toBe(404);
+
+    const revokeRes = await alice
+      .delete(`/api/documents/${docId}/share/${bobUser._id}`)
+      .set('X-Requested-With', 'XMLHttpRequest');
+    expect(revokeRes.status).toBe(200);
+
+    const viewAfterRevoke = await bob.get(`/api/documents/${docId}/view`);
+    expect(viewAfterRevoke.status).toBe(404);
+  });
+
+  test('Non-owner cannot share, revoke, or delete; Admin cannot view/download unless shared', async () => {
+    const { agent: alice } = await createAgentUser({ name: 'Alice', email: 'alice@test.com' });
+    const { agent: bob, user: bobUser } = await createAgentUser({ name: 'Bob', email: 'bob@test.com' });
+    const { agent: admin } = await createAgentUser({
+      name: 'Admin',
+      email: 'admin@test.com',
+      role: 'admin',
+    });
+
+    const uploadRes = await alice
+      .post('/api/documents')
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .field('title', 'Private')
+      .attach('file', Buffer.from('data'), { filename: 'data.txt', contentType: 'text/plain' });
+    const docId = uploadRes.body.document.id;
+
+    expect(
+      (
+        await bob
+          .post(`/api/documents/${docId}/share`)
+          .set('X-Requested-With', 'XMLHttpRequest')
+          .send({ email: 'bob@test.com', permission: 'download' })
+      ).status
+    ).toBe(404);
+
+    expect(
+      (await bob.delete(`/api/documents/${docId}/share/${bobUser._id}`).set('X-Requested-With', 'XMLHttpRequest'))
+        .status
+    ).toBe(404);
+
+    expect((await bob.delete(`/api/documents/${docId}`).set('X-Requested-With', 'XMLHttpRequest')).status).toBe(404);
+
+    // Admin can read audit log, but cannot view or download unshared file
+    expect((await admin.get(`/api/documents/${docId}/audit`)).status).toBe(200);
+    expect((await admin.get(`/api/documents/${docId}/view`)).status).toBe(404);
+    expect((await admin.get(`/api/documents/${docId}/download`)).status).toBe(404);
+  });
+
+  test('Each action writes exactly one audit entry, and tampering breaks verify', async () => {
+    const { agent: alice } = await createAgentUser({ name: 'Alice', email: 'alice@test.com' });
+    const { agent: admin } = await createAgentUser({
+      name: 'Admin',
+      email: 'admin@test.com',
+      role: 'admin',
+    });
+
+    const uploadRes = await alice
+      .post('/api/documents')
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .field('title', 'Audited')
+      .attach('file', Buffer.from('audit me'), { filename: 'audit.txt', contentType: 'text/plain' });
+    const docId = uploadRes.body.document.id;
+
+    await alice.get(`/api/documents/${docId}/view`);
+    await alice.get(`/api/documents/${docId}/download`);
+
+    const docAudits = await AuditLog.find({ documentId: docId }).sort({ _id: 1 });
+    expect(docAudits.map((a) => a.action)).toEqual(['upload', 'view', 'download']);
+
+    // Non-admin cannot verify
+    expect((await alice.get('/api/admin/audit/verify')).status).toBe(404);
+
+    // Admin verify passes before tampering
+    const validRes = await admin.get('/api/admin/audit/verify');
+    expect(validRes.status).toBe(200);
+    expect(validRes.body.valid).toBe(true);
+
+    // Tamper directly in MongoDB collection
+    await AuditLog.collection.updateOne({ _id: docAudits[1]._id }, { $set: { action: 'delete' } });
+
+    const brokenRes = await admin.get('/api/admin/audit/verify');
+    expect(brokenRes.status).toBe(200);
+    expect(brokenRes.body.valid).toBe(false);
+    expect(brokenRes.body.brokenId).toBe(String(docAudits[1]._id));
+  });
+});
