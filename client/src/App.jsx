@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
-import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { api } from './api';
+import NavBar from './components/NavBar';
+import VaultBackground from './components/VaultBackground';
 import LoginPage from './pages/LoginPage';
 import SignupPage from './pages/SignupPage';
 import MyDocumentsPage from './pages/MyDocumentsPage';
@@ -21,8 +23,20 @@ export default function App() {
       .finally(() => setLoading(false));
   }, []);
 
-  async function handleLogout() {
-    await api.post('/auth/logout');
+  useEffect(() => {
+    const id = api.interceptors.response.use(
+      (res) => res,
+      (err) => {
+        if (err.response?.status === 401) {
+          setUser(null);
+        }
+        return Promise.reject(err);
+      }
+    );
+    return () => api.interceptors.response.eject(id);
+  }, []);
+
+  function handleLoggedOut() {
     setUser(null);
   }
 
@@ -32,27 +46,13 @@ export default function App() {
 
   return (
     <BrowserRouter>
-      <div className="app-shell">
-        {user && (
-          <header className="topbar">
-            <Link to="/" className="brand">
-              Keystone Vault
-            </Link>
-            <nav className="nav-links">
-              <Link to="/">My Documents</Link>
-              <Link to="/shared">Shared With Me</Link>
-              <Link to="/upload">Upload</Link>
-              {user.role === 'admin' && <Link to="/admin">Admin</Link>}
-              <span className="meta">{user.email}</span>
-              <button onClick={handleLogout} className="btn btn-ghost">
-                Log out
-              </button>
-            </nav>
-          </header>
-        )}
+      <VaultBackground isAuthPage={!user} />
+      <div className="app-shell relative z-10 bg-transparent">
+        {user && <NavBar user={user} onLoggedOut={handleLoggedOut} />}
         <main className="main-container">
           <Routes>
-            <Route path="/" element={user ? <MyDocumentsPage /> : <Navigate to="/login" replace />} />
+            <Route path="/" element={user ? <Navigate to="/documents" replace /> : <Navigate to="/login" replace />} />
+            <Route path="/documents" element={user ? <MyDocumentsPage /> : <Navigate to="/login" replace />} />
             <Route path="/shared" element={user ? <SharedWithMePage /> : <Navigate to="/login" replace />} />
             <Route path="/upload" element={user ? <UploadPage /> : <Navigate to="/login" replace />} />
             <Route
@@ -61,10 +61,10 @@ export default function App() {
             />
             <Route
               path="/admin"
-              element={user && user.role === 'admin' ? <AdminPage /> : <Navigate to="/" replace />}
+              element={user && user.role === 'admin' ? <AdminPage /> : <Navigate to="/documents" replace />}
             />
-            <Route path="/login" element={user ? <Navigate to="/" replace /> : <LoginPage onAuth={setUser} />} />
-            <Route path="/signup" element={user ? <Navigate to="/" replace /> : <SignupPage onAuth={setUser} />} />
+            <Route path="/login" element={user ? <Navigate to="/documents" replace /> : <LoginPage onAuth={setUser} />} />
+            <Route path="/signup" element={user ? <Navigate to="/documents" replace /> : <SignupPage onAuth={setUser} />} />
           </Routes>
         </main>
       </div>

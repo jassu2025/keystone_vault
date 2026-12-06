@@ -59,8 +59,8 @@ function safeFilename(name) {
 
 router.post('/', authRequired, upload.single('file'), async (req, res, next) => {
   try {
-    if (!req.file) {
-      return res.status(400).json({ error: 'File is required' });
+    if (!req.file || req.file.size === 0) {
+      return res.status(400).json({ error: 'File is required and cannot be empty' });
     }
 
     const rawTitle = typeof req.body?.title === 'string' ? req.body.title.trim() : '';

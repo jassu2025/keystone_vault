@@ -15,29 +15,37 @@ export function computeAuditHash({ actorId, action, documentId, targetUserId, ti
   return crypto.createHash('sha256').update(payload).digest('hex');
 }
 
-export async function recordAudit({ actorId, action, documentId = null, targetUserId = null }) {
-  const lastEntry = await AuditLog.findOne().sort({ _id: -1 }).lean();
-  const prevHash = lastEntry ? lastEntry.hash : GENESIS_HASH;
-  const timestamp = new Date();
+let auditQueue = Promise.resolve();
 
-  const hash = computeAuditHash({
-    actorId,
-    action,
-    documentId,
-    targetUserId,
-    timestamp,
-    prevHash,
-  });
+export function recordAudit({ actorId, action, documentId = null, targetUserId = null }) {
+  const run = async () => {
+    const lastEntry = await AuditLog.findOne().sort({ _id: -1 }).lean();
+    const prevHash = lastEntry ? lastEntry.hash : GENESIS_HASH;
+    const timestamp = new Date();
 
-  return AuditLog.create({
-    actorId,
-    action,
-    documentId,
-    targetUserId,
-    timestamp,
-    prevHash,
-    hash,
-  });
+    const hash = computeAuditHash({
+      actorId,
+      action,
+      documentId,
+      targetUserId,
+      timestamp,
+      prevHash,
+    });
+
+    return AuditLog.create({
+      actorId,
+      action,
+      documentId,
+      targetUserId,
+      timestamp,
+      prevHash,
+      hash,
+    });
+  };
+
+  const next = auditQueue.then(run, run);
+  auditQueue = next.catch(() => {});
+  return next;
 }
 
 export async function verifyAuditChain() {

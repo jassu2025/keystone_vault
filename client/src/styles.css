@@ -1,3 +1,5 @@
+@import "tailwindcss";
+
 :root {
   --bg: #14171A;
   --card: #1C2024;
@@ -13,7 +15,7 @@
   box-sizing: border-box;
 }
 
-body {
+html, body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
@@ -70,7 +72,7 @@ a:hover {
 }
 
 .card {
-  background: var(--card);
+  background: #1C2024F2;
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 1.5rem;
@@ -116,53 +118,7 @@ input:focus, select:focus {
   box-shadow: 0 0 0 2px rgba(0, 229, 160, 0.18);
 }
 
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.4rem;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  padding: 0.55rem 1rem;
-  font-size: 0.9rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
-}
 
-.btn-primary {
-  background: var(--accent);
-  color: var(--bg);
-}
-
-.btn-primary:hover {
-  background: var(--accent-hover);
-}
-
-.btn-danger {
-  background: var(--danger);
-  color: var(--text);
-}
-
-.btn-danger:hover {
-  background: var(--danger-hover);
-}
-
-.btn-ghost {
-  background: transparent;
-  color: var(--text);
-  border-color: var(--border);
-}
-
-.btn-ghost:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
 
 .error-text {
   color: var(--danger);

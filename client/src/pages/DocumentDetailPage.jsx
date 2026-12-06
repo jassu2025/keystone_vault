@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
+import VaultList from '../components/VaultList';
+import ViewButton from '../components/vault-buttons/ViewButton';
+import DownloadButton from '../components/vault-buttons/DownloadButton';
+import RevokeButton from '../components/vault-buttons/RevokeButton';
+import ShareButton from '../components/vault-buttons/ShareButton';
+import DeleteButton from '../components/vault-buttons/DeleteButton';
+
+const stopRowEvent = (e) => e.stopPropagation();
 
 export default function DocumentDetailPage() {
   const { id } = useParams();
@@ -9,6 +17,7 @@ export default function DocumentDetailPage() {
   const [audit, setAudit] = useState([]);
   const [shareEmail, setShareEmail] = useState('');
   const [sharePerm, setSharePerm] = useState('view');
+  const [shareBusy, setShareBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(true);
@@ -35,46 +44,40 @@ export default function DocumentDetailPage() {
     loadDocument();
   }, [loadDocument]);
 
-  async function handleShare(e) {
-    e.preventDefault();
-    setError('');
-    setMessage('');
-    try {
-      await api.post(`/documents/${id}/share`, { email: shareEmail, permission: sharePerm });
-      setShareEmail('');
-      setMessage('Access granted.');
-      await loadDocument();
-    } catch (err) {
-      setError(err.response?.data?.error || 'Failed to share');
-    }
+  async function handleShared(alreadyShared) {
+    setShareEmail('');
+    setSharePerm('view');
+    setMessage(alreadyShared ? 'Permission updated.' : 'Shared.');
+    await loadDocument();
   }
 
-  async function handleRevoke(userId) {
-    setError('');
-    setMessage('');
-    try {
-      await api.delete(`/documents/${id}/share/${userId}`);
-      setMessage('Access revoked.');
-      await loadDocument();
-    } catch (err) {
-      setError(err.response?.data?.error || 'Failed to revoke');
-    }
+  function handleRevoked(userId) {
+    setData((prev) =>
+      prev ? { ...prev, shares: prev.shares.filter((s) => s.userId !== userId) } : prev
+    );
+    setMessage('Access revoked.');
   }
 
-  async function handleDelete() {
-    setError('');
-    try {
-      await api.delete(`/documents/${id}`);
-      navigate('/');
-    } catch (err) {
-      setError(err.response?.data?.error || 'Failed to delete');
-    }
+  function handleDeleted() {
+    navigate('/');
   }
 
-  if (loading) return <div className="card">Loading...</div>;
+  if (loading) {
+    return (
+      <div className="card flex flex-col gap-3">
+        <div className="h-7 w-1/3 animate-pulse rounded bg-[#262B31]" />
+        <div className="h-14 w-full animate-pulse rounded-xl bg-[#262B31]" />
+        <div className="h-14 w-full animate-pulse rounded-xl bg-[#262B31]" />
+      </div>
+    );
+  }
   if (!data) return <div className="card error-text">{error || 'Document not found'}</div>;
 
   const { document: doc, access, shares } = data;
+  const canDownload = access.role === 'owner' || access.role === 'download' || access.canDownload;
+
+  const shareItems = shares.map((s) => ({ ...s, id: s.userId }));
+  const auditItems = audit.map((e) => ({ ...e, id: e.id }));
 
   return (
     <div>
@@ -89,19 +92,13 @@ export default function DocumentDetailPage() {
           </div>
           <div className="actions-row">
             {access.canView && (
-              <a href={`/api/documents/${doc.id}/view`} target="_blank" rel="noreferrer" className="btn btn-primary">
-                View
-              </a>
+              <ViewButton documentId={doc.id} mimeType={doc.mimeType} title={doc.title} />
             )}
-            {access.canDownload && (
-              <a href={`/api/documents/${doc.id}/download`} className="btn btn-ghost">
-                Download
-              </a>
+            {canDownload && (
+              <DownloadButton documentId={doc.id} originalName={doc.originalName} />
             )}
             {access.canDelete && (
-              <button onClick={handleDelete} className="btn btn-danger">
-                Delete
-              </button>
+              <DeleteButton documentId={doc.id} onDeleted={handleDeleted} />
             )}
           </div>
         </div>
@@ -112,40 +109,70 @@ export default function DocumentDetailPage() {
       {access.canShare && (
         <div className="card">
           <h2>Share Document</h2>
-          <form onSubmit={handleShare} className="actions-row" style={{ marginBottom: '1rem' }}>
+          <form onSubmit={(e) => e.preventDefault()} className="actions-row" style={{ marginBottom: '1rem', alignItems: 'flex-start' }}>
             <input
               type="email"
               placeholder="Recipient email"
               value={shareEmail}
               onChange={(e) => setShareEmail(e.target.value)}
+              disabled={shareBusy}
               required
               style={{ flex: 1, minWidth: 200 }}
             />
-            <select value={sharePerm} onChange={(e) => setSharePerm(e.target.value)}>
+            <select
+              value={sharePerm}
+              onChange={(e) => setSharePerm(e.target.value)}
+              disabled={shareBusy}
+            >
               <option value="view">view</option>
               <option value="download">download</option>
             </select>
-            <button type="submit" className="btn btn-primary">
-              Share
-            </button>
+            <ShareButton
+              documentId={doc.id}
+              email={shareEmail}
+              permission={sharePerm}
+              existingShares={shares}
+              onShared={handleShared}
+              onBusyChange={setShareBusy}
+            />
           </form>
 
           <h3>Current Shares</h3>
-          {shares.length === 0 ? (
+          {shareItems.length === 0 ? (
             <p className="meta">Not shared with anyone.</p>
           ) : (
-            <div className="doc-list">
-              {shares.map((s) => (
-                <div key={s.userId} className="doc-row">
-                  <div>
-                    <strong>{s.name}</strong> ({s.email}) <span className="badge">{s.permission}</span>
+            <VaultList
+              items={shareItems}
+              maxHeight={320}
+              renderItem={(s) => (
+                <div className="flex w-full flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <strong className="text-[#D9FFF1]">{s.name}</strong>
+                      <span
+                        className="badge"
+                        style={
+                          s.permission === 'download'
+                            ? { borderColor: '#DC143C', color: '#DC143C' }
+                            : { borderColor: '#00E5A0', color: '#00E5A0' }
+                        }
+                      >
+                        {s.permission}
+                      </span>
+                    </div>
+                    <div className="meta truncate">{s.email}</div>
                   </div>
-                  <button onClick={() => handleRevoke(s.userId)} className="btn btn-danger">
-                    Revoke
-                  </button>
+                  <span
+                    className="flex-none"
+                    onClick={stopRowEvent}
+                    onPointerDown={stopRowEvent}
+                    onKeyDown={stopRowEvent}
+                  >
+                    <RevokeButton documentId={doc.id} userId={s.userId} onRevoked={handleRevoked} />
+                  </span>
                 </div>
-              ))}
-            </div>
+              )}
+            />
           )}
         </div>
       )}
@@ -153,33 +180,46 @@ export default function DocumentDetailPage() {
       {access.canReadAudit && (
         <div className="card">
           <h2>Audit Trail</h2>
-          {audit.length === 0 ? (
-            <p className="meta">No audit entries.</p>
+          {auditItems.length === 0 ? (
+            <p className="meta">No activity yet.</p>
           ) : (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>When</th>
-                    <th>Actor</th>
-                    <th>Action</th>
-                    <th>Target</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {audit.map((entry) => (
-                    <tr key={entry.id}>
-                      <td>{new Date(entry.timestamp).toLocaleString()}</td>
-                      <td>{entry.actor ? `${entry.actor.name} (${entry.actor.email})` : '—'}</td>
-                      <td>
-                        <span className="badge">{entry.action}</span>
-                      </td>
-                      <td>{entry.targetUser ? `${entry.targetUser.name} (${entry.targetUser.email})` : '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <VaultList
+              items={auditItems}
+              maxHeight={440}
+              renderItem={(entry) => {
+                const isDangerAction = entry.action === 'revoke' || entry.action === 'delete';
+                return (
+                  <div className="flex w-full flex-col justify-between gap-2 sm:flex-row sm:items-center">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span
+                        className="badge flex-none"
+                        style={
+                          isDangerAction
+                            ? { borderColor: '#DC143C', color: '#DC143C' }
+                            : { borderColor: '#00E5A0', color: '#00E5A0' }
+                        }
+                      >
+                        {entry.action}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="truncate font-semibold text-[#D9FFF1]">
+                          {entry.actor ? entry.actor.name : '—'}
+                        </div>
+                        <div className="meta truncate">{entry.actor ? entry.actor.email : '—'}</div>
+                      </div>
+                    </div>
+                    <div className="sm:text-right">
+                      <div className="truncate text-sm text-[#D9FFF1]">
+                        {entry.targetUser ? `${entry.targetUser.name} (${entry.targetUser.email})` : '—'}
+                      </div>
+                      <div className="meta tabular-nums">
+                        {new Date(entry.timestamp).toLocaleString()}
+                      </div>
+                    </div>
+                  </div>
+                );
+              }}
+            />
           )}
         </div>
       )}
