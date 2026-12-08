@@ -40,7 +40,7 @@ const loginSchema = z.object({
 });
 
 const forgotSchema = z.object({
-  email: z.string().trim().toLowerCase().email('Valid email is required'),
+  email: z.string().trim().toLowerCase().email('Valid email is required').max(254),
 });
 
 const resetSchema = z.object({
@@ -54,7 +54,16 @@ const forgotIpLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   skip: () => env.nodeEnv === 'test' && process.env.ENABLE_TEST_RATE_LIMIT !== '1',
-  message: { error: 'Too many attempts, try again later' },
+  message: { code: 'RATE_LIMITED', error: 'Too many attempts. Please try again later.' },
+});
+
+const forgotDailyIpLimiter = rateLimit({
+  windowMs: 24 * 60 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => env.nodeEnv === 'test' && process.env.ENABLE_TEST_RATE_LIMIT !== '1',
+  message: { code: 'RATE_LIMITED', error: 'Too many attempts. Please try again later.' },
 });
 
 const resetIpLimiter = rateLimit({
@@ -173,15 +182,33 @@ router.get('/me', authRequired, (req, res) => {
   return res.status(200).json({ user: sanitizeUser(req.user) });
 });
 
-const GENERIC_FORGOT_MSG = 'If an account exists for that email, a reset link has been sent.';
 const INVALID_RESET_MSG = 'This reset link is invalid or has expired.';
 
-router.post('/forgot-password', resetSecurityHeaders, forgotIpLimiter, validate(forgotSchema), async (req, res, next) => {
-  try {
-    const { email } = req.validatedBody;
-    const user = await User.findOne({ email }).select('_id email');
+router.post(
+  '/forgot-password',
+  resetSecurityHeaders,
+  forgotIpLimiter,
+  forgotDailyIpLimiter,
+  validate(forgotSchema),
+  async (req, res, next) => {
+    try {
+      const { email } = req.validatedBody;
+      const user = await User.findOne({ email }).select('_id email');
 
-    if (user && allowEmailReset(email)) {
+      if (!user) {
+        return res.status(404).json({
+          code: 'EMAIL_NOT_FOUND',
+          error: 'No account found with this email address.',
+        });
+      }
+
+      if (!allowEmailReset(email)) {
+        return res.status(429).json({
+          code: 'RATE_LIMITED',
+          error: 'Too many attempts. Please try again later.',
+        });
+      }
+
       await PasswordReset.deleteMany({ userId: user._id, usedAt: null });
 
       const rawToken = crypto.randomBytes(32).toString('base64url');
@@ -197,13 +224,15 @@ router.post('/forgot-password', resetSecurityHeaders, forgotIpLimiter, validate(
 
       const resetUrl = `${env.clientOrigin}/reset-password?token=${rawToken}`;
       void sendPasswordResetEmail(user.email, resetUrl);
-    }
 
-    return res.status(200).json({ message: GENERIC_FORGOT_MSG });
-  } catch (err) {
-    return next(err);
+      return res.status(200).json({
+        message: `A reset link has been sent to ${email}. Check your inbox and spam folder.`,
+      });
+    } catch (err) {
+      return next(err);
+    }
   }
-});
+);
 
 router.post('/reset-password', resetSecurityHeaders, resetIpLimiter, validate(resetSchema), async (req, res, next) => {
   try {

@@ -54,22 +54,46 @@ async function createUser(email = 'alice@test.com', password = 'OldPassword123!'
 }
 
 describe('Password Reset API', () => {
-  test('1. forgot-password returns identical 200 body for existing and non-existing email', async () => {
+  test('1. forgot-password returns 404 EMAIL_NOT_FOUND for unknown email and 200 for known email', async () => {
     await createUser('alice@test.com');
-
-    const resExisting = await request(app)
-      .post('/api/auth/forgot-password')
-      .set('X-Requested-With', 'XMLHttpRequest')
-      .send({ email: 'alice@test.com' });
 
     const resMissing = await request(app)
       .post('/api/auth/forgot-password')
       .set('X-Requested-With', 'XMLHttpRequest')
       .send({ email: 'nobody@test.com' });
 
+    expect(resMissing.status).toBe(404);
+    expect(resMissing.body.code).toBe('EMAIL_NOT_FOUND');
+    expect(sendPasswordResetEmailMock).not.toHaveBeenCalled();
+    expect(await PasswordReset.countDocuments({})).toBe(0);
+    expect(await AuditLog.countDocuments({ action: 'password_reset' })).toBe(0);
+
+    const resExisting = await request(app)
+      .post('/api/auth/forgot-password')
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .send({ email: 'alice@test.com' });
+
     expect(resExisting.status).toBe(200);
-    expect(resMissing.status).toBe(200);
-    expect(resExisting.body).toEqual(resMissing.body);
+    expect(resExisting.body.message).toContain('alice@test.com');
+  });
+
+  test('5b. per-email limit returns 429 on 4th request within an hour', async () => {
+    await createUser('ratelimit@test.com');
+
+    for (let i = 0; i < 3; i += 1) {
+      const ok = await request(app)
+        .post('/api/auth/forgot-password')
+        .set('X-Requested-With', 'XMLHttpRequest')
+        .send({ email: 'ratelimit@test.com' });
+      expect(ok.status).toBe(200);
+    }
+
+    const fourth = await request(app)
+      .post('/api/auth/forgot-password')
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .send({ email: 'ratelimit@test.com' });
+    expect(fourth.status).toBe(429);
+    expect(fourth.body.code).toBe('RATE_LIMITED');
   });
 
   test('2 & 8. token is stored hashed, invalidates old tokens, and uses CLIENT_ORIGIN despite malicious Host header', async () => {

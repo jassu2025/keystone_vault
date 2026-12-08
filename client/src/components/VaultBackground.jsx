@@ -57,7 +57,7 @@ export default function VaultBackground({ isAuthPage = false }) {
       aria-hidden="true"
     >
       <div
-        className="h-full w-full transition-opacity duration-300 ease-out"
+        className="h-full w-full transition-opacity duration-700 ease-in-out motion-reduce:transition-none"
         style={{ opacity: preset.opacity, width: '100%', height: '100%' }}
       >
         <WebThreads
@@ -65,8 +65,8 @@ export default function VaultBackground({ isAuthPage = false }) {
           coreColor={CORE_COLOR}
           backgroundColor={BG_COLOR}
           lightMode={false}
-          threadCount={isMobile ? 5 : 8}
-          speed={0.2}
+          threadCount={isMobile ? 4 : 6}
+          speed={0.28}
           frequency={5}
           spread={preset.spread}
           taper={1}
@@ -84,12 +84,12 @@ export default function VaultBackground({ isAuthPage = false }) {
           mirror
           shimmer={false}
           fade={0.15}
-          grain={0.04}
+          grain={0}
           intro
           mouseInteraction
           mouseStrength={preset.mouseStrength}
           pulseOnClick={preset.pulseOnClick}
-          dpr={isMobile ? 1 : 1.5}
+          dpr={1}
         />
       </div>
     </div>
