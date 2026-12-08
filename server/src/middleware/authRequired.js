@@ -26,6 +26,13 @@ export async function authRequired(req, res, next) {
     return res.status(401).json({ error: 'User no longer exists' });
   }
 
+  if (user.passwordChangedAt && typeof decoded.iat === 'number') {
+    const changedAtSec = Math.floor(user.passwordChangedAt.getTime() / 1000);
+    if (decoded.iat < changedAtSec) {
+      return res.status(401).json({ error: 'Session expired due to password change' });
+    }
+  }
+
   req.user = user;
   return next();
 }

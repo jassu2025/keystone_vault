@@ -9,7 +9,7 @@ const auditLogSchema = new mongoose.Schema({
   },
   action: {
     type: String,
-    enum: ['login', 'upload', 'share', 'revoke', 'view', 'download', 'delete'],
+    enum: ['login', 'upload', 'share', 'revoke', 'view', 'download', 'delete', 'password_reset'],
     required: true,
     immutable: true,
   },

@@ -1,19 +1,25 @@
 import { useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { api } from './api';
+import { UploadProvider } from './uploads/UploadProvider';
+import { useUploads } from './uploads/useUploads';
 import NavBar from './components/NavBar';
 import VaultBackground from './components/VaultBackground';
+import UploadProgressChip from './components/UploadProgressChip';
 import LoginPage from './pages/LoginPage';
 import SignupPage from './pages/SignupPage';
+import ForgotPasswordPage from './pages/ForgotPasswordPage';
+import ResetPasswordPage from './pages/ResetPasswordPage';
 import MyDocumentsPage from './pages/MyDocumentsPage';
 import SharedWithMePage from './pages/SharedWithMePage';
 import UploadPage from './pages/UploadPage';
 import DocumentDetailPage from './pages/DocumentDetailPage';
 import AdminPage from './pages/AdminPage';
 
-export default function App() {
+function AppRoutes() {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const { clearAll } = useUploads();
 
   useEffect(() => {
     api
@@ -28,15 +34,17 @@ export default function App() {
       (res) => res,
       (err) => {
         if (err.response?.status === 401) {
+          clearAll();
           setUser(null);
         }
         return Promise.reject(err);
       }
     );
     return () => api.interceptors.response.eject(id);
-  }, []);
+  }, [clearAll]);
 
   function handleLoggedOut() {
+    clearAll();
     setUser(null);
   }
 
@@ -52,7 +60,7 @@ export default function App() {
         <main className="main-container">
           <Routes>
             <Route path="/" element={user ? <Navigate to="/documents" replace /> : <Navigate to="/login" replace />} />
-            <Route path="/documents" element={user ? <MyDocumentsPage /> : <Navigate to="/login" replace />} />
+            <Route path="/documents" element={user ? <MyDocumentsPage user={user} /> : <Navigate to="/login" replace />} />
             <Route path="/shared" element={user ? <SharedWithMePage /> : <Navigate to="/login" replace />} />
             <Route path="/upload" element={user ? <UploadPage /> : <Navigate to="/login" replace />} />
             <Route
@@ -65,9 +73,20 @@ export default function App() {
             />
             <Route path="/login" element={user ? <Navigate to="/documents" replace /> : <LoginPage onAuth={setUser} />} />
             <Route path="/signup" element={user ? <Navigate to="/documents" replace /> : <SignupPage onAuth={setUser} />} />
+            <Route path="/forgot-password" element={user ? <Navigate to="/documents" replace /> : <ForgotPasswordPage />} />
+            <Route path="/reset-password" element={user ? <Navigate to="/documents" replace /> : <ResetPasswordPage />} />
           </Routes>
         </main>
+        {user && <UploadProgressChip />}
       </div>
     </BrowserRouter>
+  );
+}
+
+export default function App() {
+  return (
+    <UploadProvider>
+      <AppRoutes />
+    </UploadProvider>
   );
 }

@@ -1,9 +1,11 @@
-import { useRef, useState } from 'react';
-import { api } from '../api';
+import { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useUploads } from '../uploads/useUploads';
 import UploadCard from '../components/UploadCard';
 import FillButton from '../components/FillButton';
 import KeyButton from '../components/KeyButton';
 import { FILL_ANIM_MS, RELEASE_MS } from '../config/buttonTiming';
+import { REDIRECT_DELAY_MS } from '../config/uploadFlowTiming';
 
 function UploadIcon() {
   return (
@@ -15,113 +17,63 @@ function UploadIcon() {
   );
 }
 
-const CONCURRENCY = 3;
-
 export default function UploadPage() {
   const [entries, setEntries] = useState([]);
-  const [uploading, setUploading] = useState(false);
   const [announcement, setAnnouncement] = useState('');
-  const [batchDone, setBatchDone] = useState(false);
-  const busyRef = useRef(false);
+  const [redirecting, setRedirecting] = useState(false);
+  const { addFiles } = useUploads();
+  const navigate = useNavigate();
   const inputRef = useRef(null);
+  const submittedRef = useRef(false);
+  const timerRef = useRef(0);
 
-  function updateEntry(id, patch) {
-    setEntries((prev) => prev.map((e) => (e.id === id ? { ...e, ...patch } : e)));
-  }
+  useEffect(() => {
+    return () => {
+      clearTimeout(timerRef.current);
+    };
+  }, []);
 
   function handleAddEntries(newEntries) {
-    setBatchDone(false);
     setEntries((prev) => [...prev, ...newEntries]);
     setAnnouncement(`${newEntries.length} file${newEntries.length > 1 ? 's' : ''} added`);
   }
 
   function handleUpdateTitle(id, title) {
-    updateEntry(id, { title });
+    setEntries((prev) => prev.map((e) => (e.id === id ? { ...e, title } : e)));
   }
 
   function handleRemoveEntry(id) {
-    if (busyRef.current) return;
     setEntries((prev) => prev.filter((e) => e.id !== id));
     setAnnouncement('File removed');
   }
 
   function handleClearAll() {
-    if (busyRef.current) return;
     setEntries([]);
-    setBatchDone(false);
     if (inputRef.current) inputRef.current.value = '';
     setAnnouncement('All files cleared');
   }
 
-  async function uploadSingle(entry, retried429 = false) {
-    updateEntry(entry.id, { status: 'uploading', progress: 0, error: '' });
-    try {
-      const formData = new FormData();
-      formData.append('title', entry.title.trim());
-      formData.append('file', entry.file);
-
-      const res = await api.post('/documents', formData, {
-        onUploadProgress: (evt) => {
-          if (evt.total) {
-            const pct = Math.min(100, Math.round((evt.loaded * 100) / evt.total));
-            updateEntry(entry.id, { progress: pct });
-          }
-        },
-      });
-
-      updateEntry(entry.id, {
-        status: 'uploaded',
-        progress: 100,
-        documentId: res.data.document?.id || null,
-      });
-      return true;
-    } catch (err) {
-      if (err.response?.status === 429 && !retried429) {
-        await new Promise((r) => setTimeout(r, 3000));
-        return uploadSingle(entry, true);
-      }
-      const msg = err.response?.data?.error || err.message || 'Upload failed';
-      updateEntry(entry.id, { status: 'error', error: msg });
-      return false;
-    }
-  }
-
-  async function runBatch(targets) {
-    if (busyRef.current || targets.length === 0) return;
-    busyRef.current = true;
-    setUploading(true);
-    setBatchDone(false);
-
-    let nextIndex = 0;
-    let completed = 0;
-
-    async function worker() {
-      while (nextIndex < targets.length) {
-        const current = targets[nextIndex];
-        nextIndex += 1;
-        await uploadSingle(current);
-        completed += 1;
-        setAnnouncement(`${completed} of ${targets.length} uploaded`);
-      }
-    }
-
-    const workers = Array.from({ length: Math.min(CONCURRENCY, targets.length) }, () => worker());
-    await Promise.all(workers);
-
-    busyRef.current = false;
-    setUploading(false);
-    setBatchDone(true);
-  }
-
-  const pendingOrFailed = entries.filter((e) => e.status === 'pending' || e.status === 'error');
-  const uploadedCount = entries.filter((e) => e.status === 'uploaded').length;
-  const failedCount = entries.filter((e) => e.status === 'error').length;
   const allTitlesValid = entries.length > 0 && entries.every((e) => e.title.trim().length > 0);
-  const canUpload = !uploading && pendingOrFailed.length > 0 && allTitlesValid;
-  const allSucceeded = batchDone && entries.length > 0 && failedCount === 0 && uploadedCount === entries.length;
+  const uploadLabel = entries.length <= 1 ? 'Upload file' : `Upload ${entries.length} files`;
 
-  const uploadLabel =
-    pendingOrFailed.length <= 1 ? 'Upload file' : `Upload ${pendingOrFailed.length} files`;
+  function handleUploadPress() {
+    if (submittedRef.current || !allTitlesValid) return;
+    submittedRef.current = true;
+    setRedirecting(true);
+
+    addFiles(entries.map((e) => ({ file: e.file, title: e.title })));
+    setEntries([]);
+    if (inputRef.current) inputRef.current.value = '';
+
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const delay = reduced ? 300 : REDIRECT_DELAY_MS;
+
+    timerRef.current = setTimeout(() => {
+      navigate('/documents');
+    }, delay);
+  }
 
   return (
     <div className="mx-auto flex w-full max-w-[600px] flex-col items-center gap-4 py-4">
@@ -132,59 +84,43 @@ export default function UploadPage() {
         onAddEntries={handleAddEntries}
         onUpdateTitle={handleUpdateTitle}
         onRemoveEntry={handleRemoveEntry}
-        onRetryEntry={(id) => {
-          const target = entries.find((e) => e.id === id);
-          if (target) runBatch([target]);
-        }}
-        uploading={uploading}
+        uploading={redirecting}
         announcement={announcement}
         inputRef={inputRef}
       />
 
-      {uploading && (
-        <p className="text-sm font-medium tabular-nums text-[#00E5A0]">
-          Uploading {uploadedCount + 1} of {entries.length}...
-        </p>
-      )}
-
-      {batchDone && !uploading && (
-        <div className="flex flex-col items-center gap-2 text-center">
-          <p className={failedCount > 0 ? 'text-sm text-[#DC143C]' : 'text-sm text-[#00E5A0]'}>
-            {uploadedCount} uploaded, {failedCount} failed
-          </p>
-          {allSucceeded && (
-            <KeyButton to="/documents">Go to My Documents</KeyButton>
+      <div className="flex flex-col items-center gap-2">
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          {entries.length > 0 && !redirecting && (
+            <KeyButton onClick={handleClearAll} variant="danger">
+              Clear all
+            </KeyButton>
           )}
+          <FillButton
+            doneLabel="Queued"
+            icon={<UploadIcon />}
+            backgroundColor="#1C2024"
+            textColor="#D9FFF1"
+            fillColor="#00E5A0"
+            fillTextColor="#14171A"
+            size="md"
+            radius={12}
+            animationTime={FILL_ANIM_MS}
+            resetAfter={0}
+            releaseTime={RELEASE_MS}
+            pressScale={0.97}
+            wave
+            glow
+            disabled={redirecting || !allTitlesValid}
+            aria-label={uploadLabel}
+            onPress={handleUploadPress}
+          >
+            {uploadLabel}
+          </FillButton>
         </div>
-      )}
-
-      <div className="flex flex-wrap items-center justify-center gap-3">
-        {entries.length > 0 && (
-          <KeyButton onClick={handleClearAll} disabled={uploading} variant="danger">
-            Clear all
-          </KeyButton>
+        {redirecting && (
+          <p className="m-0 text-xs text-[#D9FFF199]">Starting your upload...</p>
         )}
-        <FillButton
-          doneLabel="Uploaded"
-          icon={<UploadIcon />}
-          backgroundColor="#1C2024"
-          textColor="#D9FFF1"
-          fillColor="#00E5A0"
-          fillTextColor="#14171A"
-          size="md"
-          radius={12}
-          animationTime={FILL_ANIM_MS}
-          resetAfter={1200}
-          releaseTime={RELEASE_MS}
-          pressScale={0.97}
-          wave
-          glow
-          disabled={!canUpload}
-          aria-label={uploadLabel}
-          onPress={() => runBatch(pendingOrFailed)}
-        >
-          {uploadLabel}
-        </FillButton>
       </div>
     </div>
   );

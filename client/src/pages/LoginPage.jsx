@@ -152,6 +152,11 @@ export default function LoginPage({ onAuth }) {
               {fieldErrors.password}
             </p>
           )}
+          <div className="mt-1.5 text-right">
+            <Link to="/forgot-password" className="text-xs font-medium text-[#00E5A0] hover:underline">
+              Forgot password?
+            </Link>
+          </div>
         </div>
 
         <KeyButton type="submit" variant="primary" loading={submitting} className="mt-2 w-full">
