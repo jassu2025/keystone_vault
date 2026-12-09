@@ -1,9 +1,8 @@
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { api } from './api';
 import { UploadProvider } from './uploads/UploadProvider';
 import { useUploads } from './uploads/useUploads';
-import { markSplashSeen, shouldPlaySplash } from './utils/splashStorage';
 import NavBar from './components/NavBar';
 import VaultBackground from './components/VaultBackground';
 import UploadProgressChip from './components/UploadProgressChip';
@@ -17,21 +16,10 @@ import UploadPage from './pages/UploadPage';
 import DocumentDetailPage from './pages/DocumentDetailPage';
 import AdminPage from './pages/AdminPage';
 
-const SplashScreen = lazy(() => import('./components/SplashScreen'));
-
 function AppRoutes() {
-  const [splashConfig] = useState(() => shouldPlaySplash());
-  const [showSplash, setShowSplash] = useState(splashConfig.play);
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const { clearAll } = useUploads();
-  const shellRef = useRef(null);
-
-  useEffect(() => {
-    if (splashConfig.play && splashConfig.mark) {
-      markSplashSeen();
-    }
-  }, [splashConfig]);
 
   useEffect(() => {
     api
@@ -66,24 +54,8 @@ function AppRoutes() {
 
   return (
     <BrowserRouter>
-      {showSplash && (
-        <Suspense fallback={null}>
-          <SplashScreen
-            authSettled={!loading}
-            onDone={() => {
-              setShowSplash(false);
-              shellRef.current?.focus();
-            }}
-          />
-        </Suspense>
-      )}
       <VaultBackground isAuthPage={!user} />
-      <div
-        ref={shellRef}
-        tabIndex={-1}
-        aria-hidden={showSplash || undefined}
-        className="app-shell relative z-10 bg-transparent outline-none"
-      >
+      <div className="app-shell relative z-10 bg-transparent">
         {user && <NavBar user={user} onLoggedOut={handleLoggedOut} />}
         <main className="main-container">
           <Routes>
