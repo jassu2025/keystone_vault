@@ -17,6 +17,44 @@ function createTransporter() {
   });
 }
 
+async function sendViaBrevo({ to, subject, text, html }) {
+  const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      'api-key': env.brevoApiKey,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({
+      sender: { name: 'Keystone Vault', email: env.mailFrom },
+      to: [{ email: to }],
+      subject,
+      textContent: text,
+      htmlContent: html,
+    }),
+  });
+
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    throw new Error(`Brevo API ${res.status}: ${body}`);
+  }
+}
+
+async function deliverEmail({ to, subject, text, html }) {
+  if (env.brevoApiKey) {
+    await sendViaBrevo({ to, subject, text, html });
+    return;
+  }
+  const transporter = createTransporter();
+  await transporter.sendMail({
+    from: env.mailFrom,
+    to,
+    subject,
+    text,
+    html,
+  });
+}
+
 export async function sendPasswordResetEmail(to, resetUrl) {
   const subject = 'Reset your Keystone Vault password';
   const text = [
@@ -38,7 +76,7 @@ export async function sendPasswordResetEmail(to, resetUrl) {
     </div>
   `;
 
-  if (!isSmtpConfigured()) {
+  if (!env.brevoApiKey && !isSmtpConfigured()) {
     if (!env.isProd && env.nodeEnv !== 'test') {
       console.log(`[DEV] Password reset link for ${to}: ${resetUrl}`);
     }
@@ -46,14 +84,7 @@ export async function sendPasswordResetEmail(to, resetUrl) {
   }
 
   try {
-    const transporter = createTransporter();
-    await transporter.sendMail({
-      from: env.mailFrom,
-      to,
-      subject,
-      text,
-      html,
-    });
+    await deliverEmail({ to, subject, text, html });
   } catch (err) {
     console.error('Failed to send password reset email:', err.message);
   }
@@ -61,26 +92,19 @@ export async function sendPasswordResetEmail(to, resetUrl) {
 
 export async function sendPasswordChangedEmail(to) {
   const subject = 'Your Keystone Vault password was changed';
-  const text = 'Your Keystone Vault password was just changed. If this wasn\'t you, contact support.';
+  const text = "Your Keystone Vault password was just changed. If this wasn't you, contact support.";
   const html = `
     <div style="background:#14171A;color:#D9FFF1;padding:24px;font-family:system-ui,sans-serif;border-radius:12px;">
       <p style="margin:0;color:#D9FFF1;">${text}</p>
     </div>
   `;
 
-  if (!isSmtpConfigured()) {
+  if (!env.brevoApiKey && !isSmtpConfigured()) {
     return;
   }
 
   try {
-    const transporter = createTransporter();
-    await transporter.sendMail({
-      from: env.mailFrom,
-      to,
-      subject,
-      text,
-      html,
-    });
+    await deliverEmail({ to, subject, text, html });
   } catch (err) {
     console.error('Failed to send password changed email:', err.message);
   }

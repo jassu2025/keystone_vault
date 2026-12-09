@@ -27,5 +27,6 @@ export const env = {
   smtpUser: process.env.SMTP_USER || '',
   smtpPass: process.env.SMTP_PASS || '',
   mailFrom: process.env.MAIL_FROM || 'no-reply@keystonevault.local',
+  brevoApiKey: process.env.BREVO_API_KEY || '',
   clientOrigin: (process.env.CLIENT_ORIGIN || 'http://localhost:5173').replace(/\/+$/, ''),
 };
