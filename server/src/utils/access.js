@@ -28,6 +28,7 @@ export async function getAccess(user, documentId) {
       canRevoke: true,
       canDelete: true,
       canReadAudit: true,
+      representation: 'original',
     };
   }
 
@@ -44,6 +45,7 @@ export async function getAccess(user, documentId) {
       canRevoke: true,
       canDelete: true,
       canReadAudit: true,
+      representation: share?.permission === 'download' ? 'original' : 'preview',
     };
   }
 
@@ -61,5 +63,6 @@ export async function getAccess(user, documentId) {
     canRevoke: false,
     canDelete: false,
     canReadAudit: false,
+    representation: share.permission === 'download' ? 'original' : 'preview',
   };
 }

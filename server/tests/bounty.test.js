@@ -6,6 +6,7 @@ import jwt from 'jsonwebtoken';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
 process.env.JWT_SECRET = 'test-secret-key-for-keystone-vault-unit-tests';
+process.env.AUDIT_HMAC_SECRET = 'test-audit-hmac-secret-key-at-least-32-chars';
 process.env.MONGODB_URI = 'mongodb://localhost:27017/keystone_vault_test_placeholder';
 process.env.NODE_ENV = 'test';
 
@@ -37,6 +38,7 @@ beforeEach(async () => {
     Document.deleteMany({}),
     Share.deleteMany({}),
     AuditLog.collection.deleteMany({}),
+    mongoose.connection.db.collection('auditchainheads').deleteMany({}),
   ]);
 });
 

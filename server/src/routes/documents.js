@@ -1,4 +1,5 @@
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 import multer from 'multer';
 import mongoose from 'mongoose';
 import { z } from 'zod';
@@ -9,7 +10,8 @@ import { Share } from '../models/Share.js';
 import { User } from '../models/User.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { getAccess } from '../utils/access.js';
-import { recordAudit } from '../utils/audit.js';
+import { renderWatermarkedPreview, streamToBuffer } from '../utils/preview.js';
+import { recordAudit, verifyAuditChain } from '../utils/audit.js';
 import { deleteFromGridFS, openGridFSDownloadStream, uploadBufferToGridFS } from '../utils/gridfs.js';
 import { hasValidMagicBytes } from '../utils/magicBytes.js';
 
@@ -177,7 +179,7 @@ router.get('/:id', authRequired, async (req, res, next) => {
 
 router.get('/:id/view', authRequired, async (req, res, next) => {
   try {
-    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Cache-Control', 'no-store, private');
     const access = await getAccess(req.user, req.params.id);
     if (!access.allowed || !access.canView) {
       return res.status(404).json({ error: 'Document not found' });
@@ -190,6 +192,30 @@ router.get('/:id/view', authRequired, async (req, res, next) => {
     });
 
     res.setHeader('X-Content-Type-Options', 'nosniff');
+
+    if (access.representation === 'preview') {
+      if (req.headers.range) {
+        return res.status(416).json({ error: 'Range requests are not supported for previews' });
+      }
+      const stream = openGridFSDownloadStream(access.doc.gridFsId);
+      const buffer = await streamToBuffer(stream);
+      const preview = await renderWatermarkedPreview({
+        buffer,
+        mimeType: access.doc.mimeType,
+        viewerEmail: req.user.email,
+        title: access.doc.title,
+      });
+      res.setHeader(
+        'Content-Security-Policy',
+        preview.contentType.startsWith('text/html')
+          ? "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+          : "default-src 'none'; sandbox"
+      );
+      res.setHeader('Content-Type', preview.contentType);
+      res.setHeader('Content-Disposition', 'inline');
+      return res.status(200).send(preview.body);
+    }
+
     res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     res.setHeader('Content-Type', access.doc.mimeType);
     res.setHeader(
@@ -306,6 +332,31 @@ router.delete('/:id/share/:userId', authRequired, async (req, res, next) => {
     });
 
     return res.status(200).json({ message: 'Access revoked' });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+const docVerifyLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many verification requests, please try again later.' },
+});
+
+router.get('/:id/audit/verify', docVerifyLimiter, authRequired, async (req, res, next) => {
+  try {
+    const access = await getAccess(req.user, req.params.id);
+    if (!access.allowed || !access.canReadAudit) {
+      return res.status(404).json({ error: 'Document not found' });
+    }
+    const result = await verifyAuditChain({ documentId: access.doc._id });
+    return res.status(200).json({
+      valid: result.valid,
+      entriesForThisDocument: result.entriesForThisDocument,
+      checkedThroughSeq: result.checkedThroughSeq,
+    });
   } catch (err) {
     return next(err);
   }
