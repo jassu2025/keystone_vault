@@ -11,6 +11,7 @@ import { AuditLog } from '../models/AuditLog.js';
 import { getAccess } from '../utils/access.js';
 import { recordAudit } from '../utils/audit.js';
 import { deleteFromGridFS, openGridFSDownloadStream, uploadBufferToGridFS } from '../utils/gridfs.js';
+import { hasValidMagicBytes } from '../utils/magicBytes.js';
 
 const router = express.Router();
 
@@ -61,6 +62,10 @@ router.post('/', authRequired, upload.single('file'), async (req, res, next) => 
   try {
     if (!req.file || req.file.size === 0) {
       return res.status(400).json({ error: 'File is required and cannot be empty' });
+    }
+
+    if (!hasValidMagicBytes(req.file.buffer, req.file.mimetype)) {
+      return res.status(400).json({ error: 'File content does not match declared file type' });
     }
 
     const rawTitle = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
@@ -172,6 +177,7 @@ router.get('/:id', authRequired, async (req, res, next) => {
 
 router.get('/:id/view', authRequired, async (req, res, next) => {
   try {
+    res.setHeader('Cache-Control', 'no-store');
     const access = await getAccess(req.user, req.params.id);
     if (!access.allowed || !access.canView) {
       return res.status(404).json({ error: 'Document not found' });
@@ -201,6 +207,7 @@ router.get('/:id/view', authRequired, async (req, res, next) => {
 
 router.get('/:id/download', authRequired, async (req, res, next) => {
   try {
+    res.setHeader('Cache-Control', 'no-store');
     const access = await getAccess(req.user, req.params.id);
     if (!access.allowed || !access.canDownload) {
       return res.status(404).json({ error: 'Document not found' });
@@ -334,10 +341,29 @@ router.get('/:id/audit', authRequired, async (req, res, next) => {
       return res.status(404).json({ error: 'Document not found' });
     }
 
-    const entries = await AuditLog.find({ documentId: access.doc._id })
-      .populate('actorId', 'name email')
-      .populate('targetUserId', 'name email')
-      .sort({ _id: -1 });
+    const rawPage = req.query.page ?? '1';
+    const rawLimit = req.query.limit ?? '10';
+    const page = Number(rawPage);
+    const parsedLimit = Number(rawLimit);
+
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(parsedLimit) || parsedLimit < 1) {
+      return res.status(400).json({ error: 'Invalid pagination parameters' });
+    }
+
+    const limit = Math.min(parsedLimit, 100);
+    const filter = { documentId: access.doc._id };
+
+    const [total, entries] = await Promise.all([
+      AuditLog.countDocuments(filter),
+      AuditLog.find(filter)
+        .populate('actorId', 'name email')
+        .populate('targetUserId', 'name email')
+        .sort({ _id: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit),
+    ]);
+
+    const totalPages = total === 0 ? 0 : Math.ceil(total / limit);
 
     return res.status(200).json({
       audit: entries.map((e) => ({
@@ -349,6 +375,12 @@ router.get('/:id/audit', authRequired, async (req, res, next) => {
         prevHash: e.prevHash,
         hash: e.hash,
       })),
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages,
+      },
     });
   } catch (err) {
     return next(err);

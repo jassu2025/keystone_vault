@@ -211,6 +211,13 @@ describe('Keystone Vault Bug Bounty Suite', () => {
       contentType: 'text/plain',
     });
     expect(emptyRes.status).toBe(400);
+
+    const spoofedPdf = await uploadDoc(alice, {
+      content: '<script>alert(1)</script>',
+      filename: 'evil.pdf',
+      contentType: 'application/pdf',
+    });
+    expect(spoofedPdf.status).toBe(400);
   });
 
   test('20-21. Audit chain survives 20 parallel actions without forking', async () => {

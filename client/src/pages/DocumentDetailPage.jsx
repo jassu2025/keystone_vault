@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
 import VaultList from '../components/VaultList';
+import KeyButton from '../components/KeyButton';
 import ViewButton from '../components/vault-buttons/ViewButton';
 import DownloadButton from '../components/vault-buttons/DownloadButton';
 import RevokeButton from '../components/vault-buttons/RevokeButton';
@@ -15,12 +16,35 @@ export default function DocumentDetailPage() {
   const navigate = useNavigate();
   const [data, setData] = useState(null);
   const [audit, setAudit] = useState([]);
+  const [auditPage, setAuditPage] = useState(1);
+  const [auditPagination, setAuditPagination] = useState({ total: 0, page: 1, limit: 10, totalPages: 0 });
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditError, setAuditError] = useState('');
   const [shareEmail, setShareEmail] = useState('');
   const [sharePerm, setSharePerm] = useState('view');
   const [shareBusy, setShareBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(true);
+
+  const loadAudit = useCallback(
+    async (page) => {
+      setAuditLoading(true);
+      setAuditError('');
+      try {
+        const auditRes = await api.get(`/documents/${id}/audit?page=${page}&limit=10`);
+        setAudit(auditRes.data.audit);
+        if (auditRes.data.pagination) {
+          setAuditPagination(auditRes.data.pagination);
+        }
+      } catch (err) {
+        setAuditError(err.response?.data?.error || 'Failed to load audit trail');
+      } finally {
+        setAuditLoading(false);
+      }
+    },
+    [id]
+  );
 
   const loadDocument = useCallback(async () => {
     setLoading(true);
@@ -29,8 +53,7 @@ export default function DocumentDetailPage() {
       const res = await api.get(`/documents/${id}`);
       setData(res.data);
       if (res.data.access.canReadAudit) {
-        const auditRes = await api.get(`/documents/${id}/audit`);
-        setAudit(auditRes.data.audit);
+        await loadAudit(auditPage);
       }
     } catch (err) {
       setError(err.response?.data?.error || 'Document not found');
@@ -38,7 +61,7 @@ export default function DocumentDetailPage() {
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, auditPage, loadAudit]);
 
   useEffect(() => {
     loadDocument();
@@ -180,47 +203,77 @@ export default function DocumentDetailPage() {
       {access.canReadAudit && (
         <div className="card">
           <h2>Audit Trail</h2>
-          {auditItems.length === 0 ? (
-            <p className="meta">No activity yet.</p>
-          ) : (
-            <VaultList
-              items={auditItems}
-              maxHeight={440}
-              renderItem={(entry) => {
-                const isDangerAction = entry.action === 'revoke' || entry.action === 'delete';
-                return (
-                  <div className="flex w-full flex-col justify-between gap-2 sm:flex-row sm:items-center">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span
-                        className="badge flex-none"
-                        style={
-                          isDangerAction
-                            ? { borderColor: '#DC143C', color: '#DC143C' }
-                            : { borderColor: '#00E5A0', color: '#00E5A0' }
-                        }
-                      >
-                        {entry.action}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="truncate font-semibold text-[#D9FFF1]">
-                          {entry.actor ? entry.actor.name : '—'}
-                        </div>
-                        <div className="meta truncate">{entry.actor ? entry.actor.email : '—'}</div>
-                      </div>
-                    </div>
-                    <div className="sm:text-right">
-                      <div className="truncate text-sm text-[#D9FFF1]">
-                        {entry.targetUser ? `${entry.targetUser.name} (${entry.targetUser.email})` : '—'}
-                      </div>
-                      <div className="meta tabular-nums">
-                        {new Date(entry.timestamp).toLocaleString()}
-                      </div>
-                    </div>
-                  </div>
-                );
-              }}
-            />
+          {auditError && <p className="error-text">{auditError}</p>}
+          {auditLoading && (
+            <div className="flex flex-col gap-2">
+              <div className="h-12 w-full animate-pulse rounded-xl bg-[#262B31]" />
+              <div className="h-12 w-full animate-pulse rounded-xl bg-[#262B31]" />
+            </div>
           )}
+          {!auditLoading && auditItems.length === 0 ? (
+            <p className="meta">No activity yet.</p>
+          ) : !auditLoading ? (
+            <>
+              <VaultList
+                items={auditItems}
+                maxHeight={440}
+                renderItem={(entry) => {
+                  const isDangerAction = entry.action === 'revoke' || entry.action === 'delete';
+                  return (
+                    <div className="flex w-full flex-col justify-between gap-2 sm:flex-row sm:items-center">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span
+                          className="badge flex-none"
+                          style={
+                            isDangerAction
+                              ? { borderColor: '#DC143C', color: '#DC143C' }
+                              : { borderColor: '#00E5A0', color: '#00E5A0' }
+                          }
+                        >
+                          {entry.action}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="truncate font-semibold text-[#D9FFF1]">
+                            {entry.actor ? entry.actor.name : '—'}
+                          </div>
+                          <div className="meta truncate">{entry.actor ? entry.actor.email : '—'}</div>
+                        </div>
+                      </div>
+                      <div className="sm:text-right">
+                        <div className="truncate text-sm text-[#D9FFF1]">
+                          {entry.targetUser ? `${entry.targetUser.name} (${entry.targetUser.email})` : '—'}
+                        </div>
+                        <div className="meta tabular-nums">
+                          {new Date(entry.timestamp).toLocaleString()}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }}
+              />
+              {auditPagination.totalPages > 1 && (
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+                  <KeyButton
+                    onClick={() => setAuditPage((p) => Math.max(1, p - 1))}
+                    disabled={auditLoading || auditPagination.page <= 1}
+                  >
+                    Previous
+                  </KeyButton>
+                  <span className="meta tabular-nums">
+                    Page {auditPagination.page} of {auditPagination.totalPages}
+                  </span>
+                  <KeyButton
+                    onClick={() =>
+                      setAuditPage((p) => Math.min(auditPagination.totalPages, p + 1))
+                    }
+                    disabled={auditLoading || auditPagination.page >= auditPagination.totalPages}
+                  >
+                    Next
+                  </KeyButton>
+                </div>
+              )}
+            </>
+          ) : null}
         </div>
       )}
     </div>

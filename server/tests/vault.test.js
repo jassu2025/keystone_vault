@@ -91,12 +91,14 @@ describe('Keystone Vault Security & Access Control', () => {
 
     const viewRes = await bob.get(`/api/documents/${docId}/view`);
     expect(viewRes.status).toBe(200);
+    expect(viewRes.headers['cache-control']).toBe('no-store');
     expect(viewRes.headers['x-content-type-options']).toBe('nosniff');
     expect(viewRes.headers['content-security-policy']).toContain('sandbox');
     expect(viewRes.headers['content-disposition']).toContain('inline');
 
     const dlRes = await bob.get(`/api/documents/${docId}/download`);
     expect(dlRes.status).toBe(404);
+    expect(dlRes.headers['cache-control']).toBe('no-store');
 
     const revokeRes = await alice
       .delete(`/api/documents/${docId}/share/${bobUser._id}`)
@@ -181,5 +183,51 @@ describe('Keystone Vault Security & Access Control', () => {
     expect(brokenRes.status).toBe(200);
     expect(brokenRes.body.valid).toBe(false);
     expect(brokenRes.body.brokenId).toBe(String(docAudits[1]._id));
+  });
+
+  test('Audit endpoint supports pagination, enforces max limit, rejects invalid params, and preserves isolation', async () => {
+    const { agent: alice } = await createAgentUser({ name: 'Alice', email: 'alice@test.com' });
+    const { agent: bob } = await createAgentUser({ name: 'Bob', email: 'bob@test.com' });
+
+    const uploadRes = await alice
+      .post('/api/documents')
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .field('title', 'Paginated')
+      .attach('file', Buffer.from('page me'), { filename: 'page.txt', contentType: 'text/plain' });
+    const docId = uploadRes.body.document.id;
+
+    for (let i = 0; i < 4; i += 1) {
+      await alice.get(`/api/documents/${docId}/view`);
+    }
+
+    // Default pagination (page=1, limit=10)
+    const defRes = await alice.get(`/api/documents/${docId}/audit`);
+    expect(defRes.status).toBe(200);
+    expect(defRes.body.audit).toHaveLength(5);
+    expect(defRes.body.pagination).toEqual({ total: 5, page: 1, limit: 10, totalPages: 1 });
+
+    // Custom page & limit (final page has 1 item)
+    const p2Res = await alice.get(`/api/documents/${docId}/audit?page=2&limit=4`);
+    expect(p2Res.status).toBe(200);
+    expect(p2Res.body.audit).toHaveLength(1);
+    expect(p2Res.body.pagination).toEqual({ total: 5, page: 2, limit: 4, totalPages: 2 });
+
+    // Empty page beyond totalPages
+    const p3Res = await alice.get(`/api/documents/${docId}/audit?page=3&limit=4`);
+    expect(p3Res.status).toBe(200);
+    expect(p3Res.body.audit).toEqual([]);
+
+    // Max limit clamped to 100
+    const maxRes = await alice.get(`/api/documents/${docId}/audit?limit=500`);
+    expect(maxRes.status).toBe(200);
+    expect(maxRes.body.pagination.limit).toBe(100);
+
+    // Invalid page / limit -> 400
+    expect((await alice.get(`/api/documents/${docId}/audit?page=0`)).status).toBe(400);
+    expect((await alice.get(`/api/documents/${docId}/audit?limit=-5`)).status).toBe(400);
+    expect((await alice.get(`/api/documents/${docId}/audit?page=abc`)).status).toBe(400);
+
+    // Unauthorized user -> 404
+    expect((await bob.get(`/api/documents/${docId}/audit`)).status).toBe(404);
   });
 });
